@@ -1,51 +1,99 @@
-from fastapi import APIRouter ,Depends , HTTPException
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
-from app.core.database import get_db
-from app.schemas.location import LocationRequest
+from sqlalchemy.orm import Session
 
-router = APIRouter(prefix="/locations", tags=["Location Features"])
+from backend.app.core.database import get_db
+from backend.app.schemas.location import LocationRequest
 
-@router.get("/features")
-def get_location_features(location: LocationRequest):
-    return{
-        "latitude": location.latitude,
-        "longitude": location.longitude,
-        "features": {
-            "elevation": 1200,  # Example elevation in meters
-            "slope": 15,  # Example slope in degrees
-            "rainfall": 1000 , # Example rainfall in millimeters
-            "soil_moisture": 0.71  # Example soil moisture 
-        }
-    }
-@router.post("/grid")
-def get_grid(
+
+router = APIRouter(
+    prefix="/api/v1/locations",
+    tags=["Locations"],
+)
+
+
+@router.post("/predict")
+def predict_location(
     location: LocationRequest,
-    db: Session= Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    query=text("""
+    """
+    Find the 1 km x 1 km NER grid containing the requested
+    latitude/longitude and return its latest completed risk prediction.
+    """
+
+    query = text(
+        """
         SELECT
-            id,
-            row_index,
-            col_index,
-            latitude,
-            longitude,
-            mean_elevation,
-            mean_slope
-        FROM ner_grid
-        WHERE ST_Contains(
-            geom,
-            ST_Transform(
-                ST_SetSRID(
-                    ST_Point(:longitude, :latitude),
-                    4326
-                ),
-                7771
+            ng.id AS grid_id,
+            ng.latitude,
+            ng.longitude,
+            ng.mean_elevation,
+            ng.mean_slope,
+            ng.aspect_sin,
+            ng.aspect_cos,
+            ng.historical_landslides,
+
+            rp.probability,
+            rp.risk_level,
+            rp.predicted_at,
+            rp.rainfall_24h_mm,
+            rp.soil_moisture,
+
+            rp.run_id
+
+        FROM ner_grid ng
+
+        JOIN risk_predictions rp
+            ON rp.grid_id = ng.id
+
+        JOIN prediction_runs pr
+            ON pr.id = rp.run_id
+
+        WHERE
+            ST_Contains(
+                ng.geom,
+                ST_Transform(
+                    ST_SetSRID(
+                        ST_Point(:longitude, :latitude),
+                        4326
+                    ),
+                    7771
+                )
             )
-        )
-        LIMIT 1;
-    """)
-    result = db.execute(query, {"longitude": location.longitude, "latitude": location.latitude}).mappings().first()
+            AND pr.status = 'completed'
+
+        ORDER BY
+            pr.completed_at DESC,
+            rp.predicted_at DESC
+
+        LIMIT 1
+        """
+    )
+
+    result = db.execute(
+        query,
+        {
+            "latitude": location.latitude,
+            "longitude": location.longitude,
+        },
+    ).mappings().first()
+
     if result is None:
-        raise HTTPException(status_code=404, detail="Grid not found for the given location.")
-    return result
+        raise HTTPException(
+            status_code=404,
+            detail="No completed risk prediction found for this location.",
+        )
+
+    return {
+        "grid_id": result["grid_id"],
+        "latitude": result["latitude"],
+        "longitude": result["longitude"],
+        "probability": result["probability"],
+        "risk_level": result["risk_level"],
+        "mean_elevation": result["mean_elevation"],
+        "mean_slope": result["mean_slope"],
+        "historical_landslides": result["historical_landslides"],
+        "rainfall_24h_mm": result["rainfall_24h_mm"],
+        "soil_moisture": result["soil_moisture"],
+    }

@@ -1,75 +1,258 @@
-import { generateRiskMap, predictAt } from './mock-risk-data'
-import type { RiskMapResponse, RiskPredictionResponse } from './types'
 
-/**
- * ------------------------------------------------------------------
- *  API SERVICE LAYER
- * ------------------------------------------------------------------
- *  This is the ONLY place that talks to a "backend". Every UI component
- *  and hook depends on these functions, never on the mock data directly.
- *
- *  To connect the real FastAPI backend, flip USE_MOCK to false, set
- *  NEXT_PUBLIC_API_BASE_URL, and the fetch branches below take over.
- *  The response shapes are already identical to the mock data.
- *
- *  Endpoints:
- *    GET  /api/v1/risk/map          -> RiskMapResponse
- *    POST /api/v1/risk/predict      -> RiskPredictionResponse   body: { latitude, longitude }
- *    POST /api/v1/risk/update-map   -> RiskMapResponse
- */
+import type {
+  Coordinate,
+  RiskPredictionResponse,
+  RiskLevel,
+} from './types'
 
-const USE_MOCK = true
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? ''
 
-// simulated network latency for the mock so loading states are visible
-const delay = (ms: number) => new Promise((res) => setTimeout(res, ms))
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_BASE_URL ??
+  'http://127.0.0.1:8000'
 
-// A module-level seed so "update map" produces a new-but-coherent surface.
-let mapSeed = 1
-export function getCurrentSeed() {
-  return mapSeed
+
+/* -------------------------------------------------------------------------- */
+/* Backend GeoJSON types                                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface BackendGeoJSONFeature {
+  type: 'Feature'
+
+  geometry: {
+    type: string
+    coordinates: unknown
+  }
+
+  properties: {
+    grid_id: number
+
+    latitude: number
+    longitude: number
+
+    mean_elevation: number
+    mean_slope: number
+    aspect_sin: number
+    aspect_cos: number
+    historical_landslides: number
+
+    rainfall_24h_mm: number | null
+    soil_moisture: number | null
+
+    probability: number
+    risk_level: RiskLevel
+    predicted_at: string
+  }
 }
 
-async function httpGet<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+
+export interface BackendRiskMapResponse {
+  type: 'FeatureCollection'
+  run_id: number
+
+  features: BackendGeoJSONFeature[]
+
+  cell_count?: number
+  max_cells?: number
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Summary                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface BackendSummary {
+  run_id: number
+  total_cells: number
+  critical_cells: number
+  high_cells: number
+  normal_cells: number
+  low_cells: number
+  average_probability: number
+  successful_cells: number
+  failed_cells: number
+  completed_at: string
+  model_version: string | null
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Prediction status                                                          */
+/* -------------------------------------------------------------------------- */
+
+export interface PredictionStatus {
+  run_id?: number
+  status: string
+  started_at?: string
+  completed_at?: string | null
+  total_cells?: number
+  successful_cells?: number
+  failed_cells?: number
+  model_version?: string | null
+  message?: string
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* HTTP helpers                                                               */
+/* -------------------------------------------------------------------------- */
+
+async function httpGet<T>(
+  path: string
+): Promise<T> {
+  const response = await fetch(
+    `${API_BASE_URL}${path}`,
+    {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      cache: 'no-store',
+    }
+  )
+
+  if (!response.ok) {
+    let message =
+      `Request failed with status ${response.status}`
+
+    try {
+      const errorData = await response.json()
+
+      if (errorData?.detail) {
+        message = errorData.detail
+      }
+    } catch {
+      // Keep default error message.
+    }
+
+    throw new Error(message)
+  }
+
+  return response.json()
+}
+
+
+async function httpPost<T>(
+  path: string,
+  body: unknown = {}
+): Promise<T> {
+  const response = await fetch(
+    `${API_BASE_URL}${path}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    }
+  )
+
+  if (!response.ok) {
+    let message =
+      `Request failed with status ${response.status}`
+
+    try {
+      const errorData = await response.json()
+
+      if (errorData?.detail) {
+        message = errorData.detail
+      }
+    } catch {
+      // Keep default error message.
+    }
+
+    throw new Error(message)
+  }
+
+  return response.json()
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Risk map                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export async function fetchRiskMap(
+  minLat: number,
+  minLon: number,
+  maxLat: number,
+  maxLon: number
+): Promise<BackendRiskMapResponse> {
+
+  const params = new URLSearchParams({
+    min_lat: String(minLat),
+    min_lon: String(minLon),
+    max_lat: String(maxLat),
+    max_lon: String(maxLon),
   })
-  if (!res.ok) throw new Error(`Request failed (${res.status}) for ${path}`)
-  return (await res.json()) as T
+
+  return httpGet<BackendRiskMapResponse>(
+    `/api/v1/risk-map/latest?${params.toString()}`
+  )
 }
 
-async function httpPost<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`Request failed (${res.status}) for ${path}`)
-  return (await res.json()) as T
+
+/* -------------------------------------------------------------------------- */
+/* Run full-grid prediction                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface PredictionRunResponse {
+  run_id: number
+  status: string
+  total_cells?: number
+  successful_cells?: number
+  failed_cells?: number
+  message?: string
 }
 
-/** GET /api/v1/risk/map — current risk surface for the whole region. */
-export async function fetchRiskMap(): Promise<RiskMapResponse> {
-  if (!USE_MOCK) return httpGet<RiskMapResponse>('/api/v1/risk/map')
-  await delay(500)
-  return generateRiskMap(mapSeed).response
+
+export async function runRiskAnalysis(): Promise<PredictionRunResponse> {
+  return httpPost<PredictionRunResponse>(
+    '/api/v1/predictions/run',
+    {}
+  )
 }
 
-/** POST /api/v1/risk/update-map — recompute predictions across the region. */
-export async function updateRiskMap(): Promise<RiskMapResponse> {
-  if (!USE_MOCK) return httpPost<RiskMapResponse>('/api/v1/risk/update-map', {})
-  await delay(1400)
-  mapSeed = (mapSeed % 6) + 1 // rotate the surface deterministically
-  return generateRiskMap(mapSeed).response
+
+/* -------------------------------------------------------------------------- */
+/* Summary                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export async function fetchSummary(): Promise<BackendSummary> {
+  return httpGet<BackendSummary>(
+    '/api/v1/summary/latest'
+  )
 }
 
-/** POST /api/v1/risk/predict — analyze a single clicked coordinate. */
+
+/* -------------------------------------------------------------------------- */
+/* Prediction status                                                          */
+/* -------------------------------------------------------------------------- */
+
+export async function fetchPredictionStatus(): Promise<PredictionStatus> {
+  return httpGet<PredictionStatus>(
+    '/api/v1/predictions/status'
+  )
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Single-coordinate prediction                                               */
+/* -------------------------------------------------------------------------- */
+
 export async function predictRisk(
   latitude: number,
-  longitude: number,
+  longitude: number
 ): Promise<RiskPredictionResponse> {
-  if (!USE_MOCK)
-    return httpPost<RiskPredictionResponse>('/api/v1/risk/predict', { latitude, longitude })
-  await delay(650)
-  return predictAt(latitude, longitude, mapSeed)
+
+  const coordinate: Coordinate = {
+    latitude,
+    longitude,
+  }
+
+  return httpPost<RiskPredictionResponse>(
+    '/api/v1/locations/predict',
+    coordinate
+  )
 }
+

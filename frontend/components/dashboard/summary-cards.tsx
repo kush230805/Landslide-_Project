@@ -8,31 +8,34 @@ interface SummaryCardsProps {
   lastUpdatedLabel: string
 }
 
-export default function SummaryCards({ summary, lastUpdatedLabel }: SummaryCardsProps) {
+export default function SummaryCards({
+  summary,
+  lastUpdatedLabel,
+}: SummaryCardsProps) {
   const cards = [
     {
       label: 'Monitored Area',
-      value: `${summary.monitoredAreaKm2.toLocaleString('en-US')}`,
+      value: summary.monitoredAreaKm2.toLocaleString('en-US'),
       unit: 'km²',
       icon: Grid3x3,
       accent: 'var(--color-primary)',
-      sub: 'North Eastern Region',
+      sub: 'Area covered by current dataset',
     },
     {
       label: 'Risk Zones',
-      value: summary.totalZones.toLocaleString(),
+      value: summary.highRiskZones.toLocaleString('en-US'),
       unit: 'cells',
       icon: Layers,
       accent: 'var(--color-primary)',
-      sub: 'Active monitoring grid',
+      sub: 'High + critical risk cells',
     },
     {
       label: 'High-Risk Locations',
-      value: summary.highRiskZones.toLocaleString(),
-      unit: 'zones',
+      value: summary.highRiskZones.toLocaleString('en-US'),
+      unit: 'cells',
       icon: TriangleAlert,
-      accent: RISK_COLORS.HIGH,
-      sub: `${summary.extremeRiskZones} at extreme risk`,
+      accent: RISK_COLORS.high,
+      sub: `${summary.extremeRiskZones.toLocaleString('en-US')} at critical risk`,
     },
     {
       label: 'Last Model Update',
@@ -40,7 +43,7 @@ export default function SummaryCards({ summary, lastUpdatedLabel }: SummaryCards
       unit: '',
       icon: Clock,
       accent: 'var(--color-primary)',
-      sub: 'Auto-synced surface',
+      sub: 'Latest completed prediction run',
     },
   ]
 
@@ -56,19 +59,30 @@ export default function SummaryCards({ summary, lastUpdatedLabel }: SummaryCards
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {card.label}
               </p>
+
               <p className="mt-2 flex items-baseline gap-1.5">
                 <span className="truncate text-2xl font-semibold tabular-nums text-foreground">
                   {card.value}
                 </span>
+
                 {card.unit && (
-                  <span className="text-sm text-muted-foreground">{card.unit}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {card.unit}
+                  </span>
                 )}
               </p>
-              <p className="mt-1 truncate text-xs text-muted-foreground">{card.sub}</p>
+
+              <p className="mt-1 truncate text-xs text-muted-foreground">
+                {card.sub}
+              </p>
             </div>
+
             <span
               className="flex size-9 shrink-0 items-center justify-center rounded-lg"
-              style={{ backgroundColor: `${card.accent}1f`, color: card.accent }}
+              style={{
+                backgroundColor: `${card.accent}1f`,
+                color: card.accent,
+              }}
             >
               <card.icon className="size-4.5" />
             </span>

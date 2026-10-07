@@ -1,283 +1,1310 @@
 'use client'
 
 import 'leaflet/dist/leaflet.css'
+
 import L from 'leaflet'
-import { useEffect, useMemo, useState } from 'react'
 import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { KeyboardEvent } from 'react'
+
+import type {
+  Feature,
+  FeatureCollection,
+  Geometry,
+} from 'geojson'
+
+import {
+  GeoJSON,
   MapContainer,
   Marker,
-  Rectangle,
   TileLayer,
   Tooltip,
   useMap,
   useMapEvents,
 } from 'react-leaflet'
-import { Layers, Map as MapIcon, Search } from 'lucide-react'
+
+import {
+  Layers,
+  Map as MapIcon,
+  Search,
+} from 'lucide-react'
+
 import { Slider } from '@/components/ui/slider'
+
 import RiskLegend from './risk-legend'
-import { REGION_CENTER } from '@/lib/risk/mock-risk-data'
-import { getRiskColor, RISK_LABELS, toPercent } from '@/lib/risk/risk-utils'
-import type { Coordinate, RiskMapResponse, RiskPredictionResponse } from '@/lib/risk/types'
 
-type BaseMap = 'dark' | 'satellite'
+import type {
+  Coordinate,
+  RiskPredictionResponse,
+} from '@/lib/risk/types'
 
-// Key-free tile sources. The "dark" map uses standard OSM tiles rendered
-// through a CSS filter (see .map-dark in globals.css) to match the theme.
-const TILE_LAYERS: Record<BaseMap, { url: string; attribution: string }> = {
-  dark: {
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors',
-  },
-  satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics',
-  },
-}
+import type {
+  BackendRiskMapResponse,
+} from '@/lib/risk/risk-api'
+
 
 interface RiskMapProps {
-  mapData: RiskMapResponse
-  selectedCoordinate: Coordinate | null
-  selectedRisk: RiskPredictionResponse | null
-  onSelect: (coord: Coordinate) => void
+  mapData:
+    BackendRiskMapResponse | null
+
+  selectedCoordinate:
+    Coordinate | null
+
+  selectedRisk:
+    RiskPredictionResponse | null
+
+  onSelect: (
+    coord: Coordinate,
+    prediction: RiskPredictionResponse
+  ) => void
+
+  onSearchCoordinate: (
+    coord: Coordinate
+  ) => void
+
+  requestMapForBounds: (
+    bounds: {
+      minLat: number
+      minLon: number
+      maxLat: number
+      maxLon: number
+    }
+  ) => void
 }
 
-/** Captures map clicks and hover coordinates. */
+
+/* =========================================================
+   RISK COLORS
+========================================================= */
+
+function getRiskColor(
+  riskLevel: string
+): string {
+
+  switch (riskLevel) {
+
+    case 'critical':
+      return '#7f1d1d'
+
+    case 'high':
+      return '#dc2626'
+
+    case 'normal':
+      return '#f59e0b'
+
+    case 'low':
+      return '#22c55e'
+
+    default:
+      return '#64748b'
+  }
+}
+
+
+const RISK_LABELS: Record<
+  string,
+  string
+> = {
+  critical: 'Critical',
+  high: 'High',
+  normal: 'Normal',
+  low: 'Low',
+}
+
+
+function toPercent(
+  probability: number
+): string {
+
+  return `${(
+    probability * 100
+  ).toFixed(1)}%`
+}
+
+
+/* =========================================================
+   MAP HOVER EVENTS
+========================================================= */
+
+/*
+ * The old implementation updated React state on EVERY
+ * mousemove event.
+ *
+ * That can cause hundreds of React renders per second.
+ *
+ * We throttle the update using requestAnimationFrame.
+ */
 function MapEvents({
-  onSelect,
   onHover,
 }: {
-  onSelect: (coord: Coordinate) => void
-  onHover: (coord: Coordinate | null) => void
+  onHover: (
+    coordinate: Coordinate | null
+  ) => void
 }) {
+
+  const frameRef =
+    useRef<number | null>(null)
+
+  const lastCoordinateRef =
+    useRef<Coordinate | null>(null)
+
+
   useMapEvents({
-    click(e) {
-      onSelect({ latitude: e.latlng.lat, longitude: e.latlng.lng })
+
+    mousemove(event) {
+
+      lastCoordinateRef.current = {
+        latitude:
+          event.latlng.lat,
+
+        longitude:
+          event.latlng.lng,
+      }
+
+
+      if (
+        frameRef.current !== null
+      ) {
+        return
+      }
+
+
+      frameRef.current =
+        window.requestAnimationFrame(() => {
+
+          frameRef.current = null
+
+          onHover(
+            lastCoordinateRef.current
+          )
+        })
     },
-    mousemove(e) {
-      onHover({ latitude: e.latlng.lat, longitude: e.latlng.lng })
-    },
+
+
     mouseout() {
+
+      if (
+        frameRef.current !== null
+      ) {
+        window.cancelAnimationFrame(
+          frameRef.current
+        )
+
+        frameRef.current = null
+      }
+
+      lastCoordinateRef.current =
+        null
+
       onHover(null)
     },
   })
-  return null
-}
 
-/** Flies the map to a target coordinate when it changes (used by search). */
-function Recenter({ target }: { target: Coordinate | null }) {
-  const map = useMap()
-  useEffect(() => {
-    if (target) map.flyTo([target.latitude, target.longitude], Math.max(map.getZoom(), 9))
-  }, [target, map])
-  return null
-}
 
-/** Ensures Leaflet measures its container correctly after mount/resize. */
-function SizeFix() {
-  const map = useMap()
   useEffect(() => {
-    const t = setTimeout(() => map.invalidateSize(), 120)
-    const onResize = () => map.invalidateSize()
-    window.addEventListener('resize', onResize)
+
     return () => {
-      clearTimeout(t)
-      window.removeEventListener('resize', onResize)
+
+      if (
+        frameRef.current !== null
+      ) {
+        window.cancelAnimationFrame(
+          frameRef.current
+        )
+      }
     }
-  }, [map])
+
+  }, [])
+
+
   return null
 }
+
+
+/* =========================================================
+   VIEWPORT EVENTS
+========================================================= */
+
+function ViewportEvents({
+  requestMapForBounds,
+}: {
+  requestMapForBounds: (
+    bounds: {
+      minLat: number
+      minLon: number
+      maxLat: number
+      maxLon: number
+    }
+  ) => void
+}) {
+
+  const map = useMap()
+
+
+  useEffect(() => {
+
+    const loadCurrentViewport =
+      () => {
+
+        const bounds =
+          map.getBounds()
+
+
+        requestMapForBounds({
+
+          minLat:
+            bounds.getSouth(),
+
+          minLon:
+            bounds.getWest(),
+
+          maxLat:
+            bounds.getNorth(),
+
+          maxLon:
+            bounds.getEast(),
+        })
+      }
+
+
+    /*
+     * Initial viewport.
+     */
+    loadCurrentViewport()
+
+
+    /*
+     * Only request after movement
+     * has finished.
+     *
+     * The hook already debounces
+     * the actual API request.
+     */
+    map.on(
+      'moveend',
+      loadCurrentViewport
+    )
+
+
+    return () => {
+
+      map.off(
+        'moveend',
+        loadCurrentViewport
+      )
+    }
+
+  }, [
+    map,
+    requestMapForBounds,
+  ])
+
+
+  return null
+}
+
+
+/* =========================================================
+   CANVAS OPACITY
+========================================================= */
+
+/*
+ * Instead of rebuilding every GeoJSON feature whenever
+ * the opacity slider changes, change the opacity of the
+ * Leaflet overlay canvas itself.
+ *
+ * This makes opacity changes effectively O(1).
+ */
+function CanvasOpacity({
+  opacity,
+}: {
+  opacity: number
+}) {
+
+  const map = useMap()
+
+
+  useEffect(() => {
+
+    const overlayPane =
+      map.getPanes().overlayPane
+
+
+    overlayPane.style.opacity =
+      String(opacity)
+
+
+    return () => {
+
+      overlayPane.style.opacity =
+        '1'
+    }
+
+  }, [
+    map,
+    opacity,
+  ])
+
+
+  return null
+}
+
+
+/* =========================================================
+   RECENTER
+========================================================= */
+
+function Recenter({
+  coordinate,
+}: {
+  coordinate:
+    Coordinate | null
+}) {
+
+  const map = useMap()
+
+
+  useEffect(() => {
+
+    if (!coordinate) {
+      return
+    }
+
+
+    map.flyTo(
+      [
+        coordinate.latitude,
+        coordinate.longitude,
+      ],
+      Math.max(
+        map.getZoom(),
+        10
+      ),
+      {
+        duration: 0.8,
+      }
+    )
+
+  }, [
+    coordinate,
+    map,
+  ])
+
+
+  return null
+}
+
+
+/* =========================================================
+   MAP SIZE FIX
+========================================================= */
+
+function SizeFix() {
+
+  const map = useMap()
+
+
+  useEffect(() => {
+
+    const timeout =
+      window.setTimeout(() => {
+
+        map.invalidateSize()
+
+      }, 100)
+
+
+    return () => {
+
+      window.clearTimeout(
+        timeout
+      )
+    }
+
+  }, [map])
+
+
+  return null
+}
+
+
+/* =========================================================
+   MAIN COMPONENT
+========================================================= */
 
 export default function RiskMap({
   mapData,
   selectedCoordinate,
   selectedRisk,
   onSelect,
+  onSearchCoordinate,
+  requestMapForBounds,
 }: RiskMapProps) {
-  const [baseMap, setBaseMap] = useState<BaseMap>('dark')
-  const [opacity, setOpacity] = useState(0.55)
-  const [hover, setHover] = useState<Coordinate | null>(null)
-  const [flyTarget, setFlyTarget] = useState<Coordinate | null>(null)
-  const [searchLat, setSearchLat] = useState('')
-  const [searchLng, setSearchLng] = useState('')
 
-  const { cellLat, cellLng } = mapData.grid
+  const [
+    opacity,
+    setOpacity,
+  ] = useState(0.55)
 
-  const selectedColor = selectedRisk
-    ? getRiskColor(selectedRisk.risk_level)
-    : 'var(--color-primary)'
 
-  const selectedIcon = useMemo(() => {
-    const color =
-      selectedRisk != null ? getRiskColor(selectedRisk.risk_level) : '#38e1c8'
-    return L.divIcon({
-      className: 'landslide-selected-marker',
-      html: `<span style="position:relative;display:flex;align-items:center;justify-content:center;width:34px;height:34px;">
-        <span style="position:absolute;width:34px;height:34px;border-radius:9999px;background:${color}55;animation:pulse-ring 1.6s ease-out infinite;"></span>
-        <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:${color};border:2px solid #ffffff;box-shadow:0 0 10px ${color};"></span>
-      </span>`,
-      iconSize: [34, 34],
-      iconAnchor: [17, 17],
-    })
-  }, [selectedRisk])
+  const [
+    hoverCoordinate,
+    setHoverCoordinate,
+  ] = useState<
+    Coordinate | null
+  >(null)
 
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault()
-    const lat = Number.parseFloat(searchLat)
-    const lng = Number.parseFloat(searchLng)
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      const coord = { latitude: lat, longitude: lng }
-      setFlyTarget(coord)
-      onSelect(coord)
+
+  const [
+    baseMap,
+    setBaseMap,
+  ] = useState<
+    'dark' | 'satellite'
+  >('dark')
+
+
+  const [
+    searchLatitude,
+    setSearchLatitude,
+  ] = useState('')
+
+
+  const [
+    searchLongitude,
+    setSearchLongitude,
+  ] = useState('')
+
+
+  const [
+    searchError,
+    setSearchError,
+  ] = useState<
+    string | null
+  >(null)
+
+
+  /*
+   * Original NER starting location.
+   */
+  const initialCenter =
+    useMemo<
+      [number, number]
+    >(() => {
+
+      return [
+        27.5,
+        92.0,
+      ]
+
+    }, [])
+
+
+  /* =======================================================
+     CANVAS RENDERER
+  ======================================================= */
+
+  /*
+   * One shared Canvas renderer is used for all risk cells.
+   *
+   * This is substantially cheaper than Leaflet's default
+   * SVG renderer for a large number of polygons.
+   */
+  const canvasRenderer =
+    useMemo(() => {
+
+      return L.canvas({
+        padding: 0.5,
+      })
+
+    }, [])
+
+
+  /* =======================================================
+     GEOJSON STYLE
+  ======================================================= */
+
+  const geoJsonStyle = (
+    feature:
+      | Feature<Geometry>
+      | undefined
+  ) => {
+
+    const properties =
+      feature?.properties as
+        | BackendRiskMapResponse[
+            'features'
+          ][number]['properties']
+        | undefined
+
+
+    const riskLevel =
+      properties?.risk_level ??
+      'low'
+
+
+    return {
+
+      fillColor:
+        getRiskColor(
+          riskLevel
+        ),
+
+      /*
+       * Keep feature opacity at 1.
+       *
+       * Actual user-controlled opacity is applied to the
+       * canvas overlay using CanvasOpacity.
+       */
+      fillOpacity: 1,
+
+      color:
+        '#ffffff',
+
+      weight:
+        0.25,
+
+      opacity:
+        0.35,
+
+      renderer:
+        canvasRenderer,
     }
   }
 
+
+  /* =======================================================
+     GEOJSON CLICK
+  ======================================================= */
+
+  /*
+   * IMPORTANT:
+   *
+   * We no longer attach click/mouseover/mouseout listeners
+   * individually to every feature.
+   *
+   * Leaflet's FeatureGroup propagates child events to the
+   * GeoJSON layer.
+   */
+  function handleGeoJsonClick(
+    event: L.LeafletMouseEvent
+  ) {
+
+    const sourceLayer =
+      (
+        event as
+          L.LeafletMouseEvent & {
+            layer?: L.Layer & {
+              feature?: Feature
+            }
+          }
+      ).layer
+
+
+    const feature =
+      sourceLayer?.feature
+
+
+    const properties =
+      feature?.properties as
+        | BackendRiskMapResponse[
+            'features'
+          ][number]['properties']
+        | undefined
+
+
+    if (!properties) {
+      return
+    }
+
+
+    const prediction:
+      RiskPredictionResponse = {
+
+      grid_id:
+        properties.grid_id,
+
+      latitude:
+        properties.latitude,
+
+      longitude:
+        properties.longitude,
+
+      probability:
+        properties.probability,
+
+      risk_level:
+        properties.risk_level,
+
+      mean_elevation:
+        properties.mean_elevation,
+
+      mean_slope:
+        properties.mean_slope,
+
+      historical_landslides:
+        properties
+          .historical_landslides,
+
+      rainfall_24h_mm:
+        properties
+          .rainfall_24h_mm,
+
+      soil_moisture:
+        properties
+          .soil_moisture,
+    }
+
+
+    onSelect(
+
+      {
+        latitude:
+          properties.latitude,
+
+        longitude:
+          properties.longitude,
+      },
+
+      prediction
+    )
+  }
+
+
+  /* =======================================================
+     SEARCH
+  ======================================================= */
+
+  function handleSearch() {
+
+    setSearchError(null)
+
+
+    const latitude =
+      Number(
+        searchLatitude
+      )
+
+
+    const longitude =
+      Number(
+        searchLongitude
+      )
+
+
+    if (
+      searchLatitude.trim() ===
+        '' ||
+      searchLongitude.trim() ===
+        ''
+    ) {
+
+      setSearchError(
+        'Enter both latitude and longitude.'
+      )
+
+      return
+    }
+
+
+    if (
+      !Number.isFinite(
+        latitude
+      ) ||
+      !Number.isFinite(
+        longitude
+      )
+    ) {
+
+      setSearchError(
+        'Latitude and longitude must be valid numbers.'
+      )
+
+      return
+    }
+
+
+    if (
+      latitude < -90 ||
+      latitude > 90
+    ) {
+
+      setSearchError(
+        'Latitude must be between -90 and 90.'
+      )
+
+      return
+    }
+
+
+    if (
+      longitude < -180 ||
+      longitude > 180
+    ) {
+
+      setSearchError(
+        'Longitude must be between -180 and 180.'
+      )
+
+      return
+    }
+
+
+    onSearchCoordinate({
+
+      latitude,
+      longitude,
+
+    })
+  }
+
+
+  function handleSearchKeyDown(
+    event: KeyboardEvent<HTMLInputElement>
+  ) {
+
+    if (
+      event.key === 'Enter'
+    ) {
+
+      handleSearch()
+    }
+  }
+
+
+  /* =======================================================
+     BASEMAP
+  ======================================================= */
+
+  const tileUrl =
+    baseMap === 'satellite'
+
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+
+      : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+
+
+  /* =======================================================
+     SELECTED MARKER
+  ======================================================= */
+
+  const selectedMarkerIcon =
+    useMemo(() => {
+
+      return L.divIcon({
+
+        className:
+          'risk-selected-marker',
+
+        html: `
+          <div
+            style="
+              width: 18px;
+              height: 18px;
+              border-radius: 50%;
+              border: 3px solid white;
+              background: ${
+                selectedRisk
+                  ? getRiskColor(
+                      selectedRisk.risk_level
+                    )
+                  : '#3b82f6'
+              };
+              box-shadow:
+                0 0 0 5px rgba(255,255,255,0.25),
+                0 3px 10px rgba(0,0,0,0.4);
+            "
+          ></div>
+        `,
+
+        iconSize: [
+          18,
+          18,
+        ],
+
+        iconAnchor: [
+          9,
+          9,
+        ],
+      })
+
+    }, [
+      selectedRisk,
+    ])
+
+
+  /* =======================================================
+     GEOJSON DATA
+  ======================================================= */
+
+  const geoJsonData =
+    mapData
+      ? (
+          mapData as unknown as
+            FeatureCollection
+        )
+      : null
+
+
+  /* =======================================================
+     RENDER
+  ======================================================= */
+
   return (
-    <div className="relative h-full w-full overflow-hidden">
-      <MapContainer
-        center={REGION_CENTER}
-        zoom={7}
-        minZoom={5}
-        maxZoom={16}
-        scrollWheelZoom
-        zoomControl
-        className={baseMap === 'dark' ? 'map-dark' : 'map-satellite'}
-        style={{ height: '100%', width: '100%' }}
-      >
-        <TileLayer
-          key={baseMap}
-          url={TILE_LAYERS[baseMap].url}
-          attribution={TILE_LAYERS[baseMap].attribution}
-        />
 
-        {mapData.areas.map((area) => {
-          const color = getRiskColor(area.risk_level)
-          const bounds: [[number, number], [number, number]] = [
-            [area.latitude - cellLat / 2, area.longitude - cellLng / 2],
-            [area.latitude + cellLat / 2, area.longitude + cellLng / 2],
-          ]
-          return (
-            <Rectangle
-              key={area.id}
-              bounds={bounds}
-              pathOptions={{
-                color,
-                weight: 0.5,
-                opacity: 0.25,
-                fillColor: color,
-                fillOpacity: opacity,
-              }}
-            >
-              <Tooltip className="risk-tooltip" sticky>
-                <div>
-                  {area.latitude.toFixed(3)}, {area.longitude.toFixed(3)}
-                </div>
-                <div style={{ color, fontWeight: 700 }}>
-                  {RISK_LABELS[area.risk_level]} · {toPercent(area.risk_score)}%
-                </div>
-              </Tooltip>
-            </Rectangle>
-          )
-        })}
+    <div className="relative h-full w-full">
 
-        {selectedCoordinate && (
-          <Marker
-            position={[selectedCoordinate.latitude, selectedCoordinate.longitude]}
-            icon={selectedIcon}
+
+      {/* =================================================
+          SEARCH
+      ================================================= */}
+
+      <div className="absolute left-4 top-4 z-[1000] w-[330px] rounded-xl border border-border/70 bg-background/90 p-3 shadow-xl backdrop-blur">
+
+        <div className="mb-2 flex items-center gap-2">
+
+          <Search
+            className="size-4 text-muted-foreground"
           />
+
+          <span className="text-xs font-semibold text-foreground">
+            Search Coordinate
+          </span>
+
+        </div>
+
+
+        <div className="grid grid-cols-2 gap-2">
+
+          <input
+            value={
+              searchLatitude
+            }
+            onChange={(event) =>
+              setSearchLatitude(
+                event.target.value
+              )
+            }
+            onKeyDown={
+              handleSearchKeyDown
+            }
+            placeholder="Latitude"
+            inputMode="decimal"
+            className="h-9 rounded-md border border-border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+          />
+
+
+          <input
+            value={
+              searchLongitude
+            }
+            onChange={(event) =>
+              setSearchLongitude(
+                event.target.value
+              )
+            }
+            onKeyDown={
+              handleSearchKeyDown
+            }
+            placeholder="Longitude"
+            inputMode="decimal"
+            className="h-9 rounded-md border border-border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+          />
+
+        </div>
+
+
+        <button
+          type="button"
+          onClick={
+            handleSearch
+          }
+          className="mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+        >
+
+          <Search
+            className="size-3.5"
+          />
+
+          Find Risk
+
+        </button>
+
+
+        {searchError && (
+
+          <p className="mt-2 text-[11px] text-destructive">
+
+            {searchError}
+
+          </p>
+
         )}
 
-        <MapEvents onSelect={onSelect} onHover={setHover} />
-        <Recenter target={flyTarget} />
+      </div>
+
+
+      {/* =================================================
+          BASEMAP
+      ================================================= */}
+
+      <div className="absolute right-4 top-4 z-[1000] flex flex-col gap-2">
+
+        <button
+          type="button"
+          onClick={() =>
+            setBaseMap(
+              baseMap === 'dark'
+                ? 'satellite'
+                : 'dark'
+            )
+          }
+          className="flex items-center gap-2 rounded-lg border border-border/70 bg-background/90 px-3 py-2 text-xs font-medium shadow-lg backdrop-blur"
+        >
+
+          {baseMap === 'dark' ? (
+
+            <MapIcon
+              className="size-3.5"
+            />
+
+          ) : (
+
+            <Layers
+              className="size-3.5"
+            />
+
+          )}
+
+
+          {baseMap === 'dark'
+            ? 'Satellite'
+            : 'Dark Map'}
+
+        </button>
+
+      </div>
+
+
+      {/* =================================================
+          OPACITY
+      ================================================= */}
+
+      <div className="absolute bottom-4 right-4 z-[1000] w-44 rounded-lg border border-border/70 bg-background/90 p-3 shadow-lg backdrop-blur">
+
+        <div className="mb-2 flex items-center justify-between">
+
+          <span className="text-xs font-medium">
+            Risk opacity
+          </span>
+
+
+          <span className="text-xs text-muted-foreground">
+
+            {Math.round(
+              opacity * 100
+            )}
+
+            %
+
+          </span>
+
+        </div>
+
+
+        <Slider
+
+          value={[
+            Math.round(
+              opacity * 100
+            ),
+          ]}
+
+          min={0}
+
+          max={100}
+
+          step={1}
+
+          onValueChange={(
+            value
+          ) => {
+
+            const next =
+              Array.isArray(value)
+                ? value[0]
+                : value
+
+
+            if (
+              typeof next ===
+              'number'
+            ) {
+
+              setOpacity(
+                next / 100
+              )
+            }
+          }}
+
+        />
+
+      </div>
+
+
+      {/* =================================================
+          CURSOR POSITION
+      ================================================= */}
+
+      {hoverCoordinate && (
+
+        <div className="absolute bottom-4 left-4 z-[1000] rounded-lg border border-border/70 bg-background/90 px-3 py-2 text-[11px] shadow-lg backdrop-blur">
+
+          <div className="font-medium">
+            Cursor
+          </div>
+
+
+          <div className="text-muted-foreground">
+
+            {hoverCoordinate
+              .latitude
+              .toFixed(5)}
+
+            ,{' '}
+
+            {hoverCoordinate
+              .longitude
+              .toFixed(5)}
+
+          </div>
+
+        </div>
+
+      )}
+
+
+      {/* =================================================
+          LEGEND
+      ================================================= */}
+
+      <div className="absolute bottom-4 left-1/2 z-[1000] -translate-x-1/2">
+
+        <RiskLegend />
+
+      </div>
+
+
+      {/* =================================================
+          MAP
+      ================================================= */}
+
+      <MapContainer
+
+        center={
+          initialCenter
+        }
+
+        zoom={7}
+
+        className="h-full w-full"
+
+        scrollWheelZoom
+
+        /*
+         * Tell Leaflet to prefer Canvas rendering.
+         */
+        preferCanvas
+
+      >
+
+        <TileLayer
+
+          attribution={
+            baseMap ===
+            'satellite'
+
+              ? '&copy; Esri'
+
+              : '&copy; OpenStreetMap &copy; CARTO'
+          }
+
+          url={
+            tileUrl
+          }
+
+        />
+
+
+        <MapEvents
+          onHover={
+            setHoverCoordinate
+          }
+        />
+
+
+        <ViewportEvents
+          requestMapForBounds={
+            requestMapForBounds
+          }
+        />
+
+
+        <CanvasOpacity
+          opacity={
+            opacity
+          }
+        />
+
+
         <SizeFix />
+
+
+        <Recenter
+          coordinate={
+            selectedCoordinate
+          }
+        />
+
+
+        {/* =================================================
+            RISK GRID
+        ================================================= */}
+
+        {geoJsonData && (
+
+          <GeoJSON
+
+            /*
+             * IMPORTANT:
+             *
+             * There is intentionally NO key containing
+             * opacity here.
+             *
+             * Changing opacity must NOT recreate all
+             * polygons.
+             */
+
+            data={
+              geoJsonData
+            }
+
+            style={
+              geoJsonStyle
+            }
+
+            /*
+             * One click handler at the GeoJSON layer level
+             * instead of one handler per individual cell.
+             */
+            eventHandlers={{
+              click:
+                handleGeoJsonClick,
+            }}
+
+          />
+
+        )}
+
+
+        {/* =================================================
+            SELECTED MARKER
+        ================================================= */}
+
+        {selectedCoordinate && (
+
+          <Marker
+
+            position={[
+              selectedCoordinate
+                .latitude,
+
+              selectedCoordinate
+                .longitude,
+            ]}
+
+            icon={
+              selectedMarkerIcon
+            }
+
+          >
+
+            <Tooltip
+
+              direction="top"
+
+              offset={[
+                0,
+                -10,
+              ]}
+
+              permanent={
+                false
+              }
+
+            >
+
+              {selectedRisk ? (
+
+                <div className="text-xs">
+
+                  <div className="font-semibold">
+
+                    {
+                      RISK_LABELS[
+                        selectedRisk
+                          .risk_level
+                      ] ??
+                      selectedRisk
+                        .risk_level
+                    }
+
+                  </div>
+
+
+                  <div>
+
+                    {toPercent(
+                      selectedRisk
+                        .probability
+                    )}
+
+                  </div>
+
+
+                  <div>
+
+                    Grid{' '}
+
+                    {
+                      selectedRisk
+                        .grid_id
+                    }
+
+                  </div>
+
+                </div>
+
+              ) : (
+
+                <span>
+                  Selected location
+                </span>
+
+              )}
+
+            </Tooltip>
+
+          </Marker>
+
+        )}
+
       </MapContainer>
 
-      {/* Search (top-left) */}
-      <form
-        onSubmit={handleSearch}
-        className="absolute left-3 top-3 z-[1000] flex items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 p-1.5 backdrop-blur-md"
-      >
-        <input
-          value={searchLat}
-          onChange={(e) => setSearchLat(e.target.value)}
-          placeholder="Lat"
-          inputMode="decimal"
-          className="w-16 rounded-md bg-muted/50 px-2 py-1 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring"
-        />
-        <input
-          value={searchLng}
-          onChange={(e) => setSearchLng(e.target.value)}
-          placeholder="Lng"
-          inputMode="decimal"
-          className="w-16 rounded-md bg-muted/50 px-2 py-1 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring"
-        />
-        <button
-          type="submit"
-          aria-label="Search coordinate"
-          className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-        >
-          <Search className="size-3.5" />
-        </button>
-      </form>
-
-      {/* Base map + opacity (top-right) */}
-      <div className="absolute right-3 top-3 z-[1000] flex flex-col gap-2 rounded-lg border border-border/80 bg-card/85 p-2 backdrop-blur-md">
-        <div className="flex items-center gap-1 rounded-md bg-muted/50 p-0.5">
-          <button
-            type="button"
-            onClick={() => setBaseMap('dark')}
-            className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition-colors ${
-              baseMap === 'dark'
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <MapIcon className="size-3.5" /> Map
-          </button>
-          <button
-            type="button"
-            onClick={() => setBaseMap('satellite')}
-            className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition-colors ${
-              baseMap === 'satellite'
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Layers className="size-3.5" /> Satellite
-          </button>
-        </div>
-        <div className="px-1 pb-1">
-          <div className="mb-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>Risk overlay</span>
-            <span className="font-mono">{Math.round(opacity * 100)}%</span>
-          </div>
-          <Slider
-            value={[opacity * 100]}
-            min={0}
-            max={100}
-            step={5}
-            onValueChange={(v) => {
-              const value = Array.isArray(v) ? v[0] : v
-
-              if (typeof value === 'number' && Number.isFinite(value)) {
-                setOpacity(value / 100)
-              }
-            }}
-            className="w-32"
-          />
-        </div>
-      </div>
-
-      {/* Legend (bottom-left) */}
-      <div className="absolute bottom-6 left-3 z-[1000] w-44">
-        <RiskLegend />
-      </div>
-
-      {/* Coordinate readout (bottom-right) */}
-      <div className="absolute bottom-6 right-3 z-[1000] rounded-lg border border-border/80 bg-card/85 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur-md">
-        {hover
-          ? `${hover.latitude.toFixed(4)}, ${hover.longitude.toFixed(4)}`
-          : 'Hover map for coordinates'}
-      </div>
     </div>
   )
 }
+
