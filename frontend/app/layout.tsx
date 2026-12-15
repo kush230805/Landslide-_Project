@@ -1,41 +1,45 @@
-import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
-import './globals.css'
+import type { Metadata } from 'next';
+import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import './globals.css';
 
-const geistSans = Geist({
+const plusJakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  variable: '--font-geist-sans',
-})
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-plus-jakarta',
+  display: 'swap',
+});
 
-const geistMono = Geist_Mono({
+const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  variable: '--font-geist-mono',
-})
+  weight: ['400', '500', '600'],
+  variable: '--font-jetbrains-mono',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
-  title: 'NER Landslide Risk Monitoring System',
+  title: 'Trinetra — Landslide Risk Monitoring System',
   description:
-    'AI-based early warning and landslide risk monitoring dashboard for the North Eastern Region of India.',
-  generator: 'v0.app',
-}
+    'Continuous AI-assisted landslide risk monitoring and public safety advisories for the North Eastern Region of India.',
+  openGraph: {
+    title: 'Trinetra — Landslide Risk Monitoring System',
+    description:
+      'Continuous AI-assisted landslide risk monitoring and public safety advisories for the North Eastern Region of India.',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Trinetra — Landslide Risk Monitoring System',
+    description:
+      'Continuous AI-assisted landslide risk monitoring and public safety advisories for the North Eastern Region of India.',
+  },
+};
 
-export const viewport: Viewport = {
-  colorScheme: 'dark',
-  themeColor: '#0b1220',
-}
-
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`dark ${geistSans.variable} ${geistMono.variable}`}>
-      <body className="bg-background font-sans antialiased">
+    <html lang="en" data-scroll-behavior="smooth" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+      <body className="bg-civ-ground text-civ-ink font-body antialiased selection:bg-civ-cobalt-tint selection:text-civ-cobalt" suppressHydrationWarning>
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>
-  )
+  );
 }

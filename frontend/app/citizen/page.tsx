@@ -1,5 +1,5 @@
-import Dashboard from '@/components/dashboard/dashboard'
+import HomeDashboard from '@/components/citizen/HomeDashboard';
 
-export default function CitizenPage() {
-  return <Dashboard />
+export default function HomePage() {
+  return <HomeDashboard />;
 }

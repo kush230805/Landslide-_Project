@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 
-import Navbar from './navbar'
+
 import SummaryCards from './summary-cards'
 import CoordinateAnalysis from './coordinate-analysis'
 import {
@@ -21,6 +21,7 @@ import {
 
 import { useRiskData } from '@/hooks/use-risk-data'
 import { cn } from '@/lib/utils'
+import './dashboard-theme.css'
 
 
 // Leaflet must only run on the client.
@@ -90,17 +91,7 @@ export default function Dashboard() {
 
 
   return (
-    <div className="min-h-svh bg-background">
-
-      <Navbar
-        lastUpdatedLabel={
-          lastUpdatedLabel
-        }
-        extremeRiskZones={
-          summary.extremeRiskZones
-        }
-      />
-
+    <div className="regional-dashboard dark min-h-svh">
 
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
 

@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-risk-low: #15803D;
+  --color-on-risk-low: #FFFFFF;
+  --color-risk-low-container: #DCFCE7;
+  --color-on-risk-low-container: #14532D;
+
+  --color-risk-moderate: #B45309;
+  --color-on-risk-moderate: #FFFFFF;
+  --color-risk-moderate-container: #FEF3C7;
+  --color-on-risk-moderate-container: #78350F;
+
+  --color-risk-high: #DC2626;
+  --color-on-risk-high: #FFFFFF;
+  --color-risk-high-container: #FEE2E2;
+  --color-on-risk-high-container: #7F1D1D;
+
+  --color-risk-critical: #991B1B;
+  --color-on-risk-critical: #FFFFFF;
+  --color-risk-critical-container: #FECACA;
+  --color-on-risk-critical-container: #450A0A;
+
+  --color-light-primary: #003633;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #134E4A;
+  --color-light-on-primary-container: #B5EDE7;
+
+  --color-light-secondary: #4E6260;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #D1E7E4;
+  --color-light-on-secondary-container: #213432;
+
+  --color-light-tertiary: #832600;
+  --color-light-on-tertiary: #FFFFFF;
+  --color-light-tertiary-container: #FFDBD0;
+  --color-light-on-tertiary-container: #5D1800;
+
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+
+  --color-light-background: #FAF9F5;
+  --color-light-on-background: #1B1C1A;
+  --color-light-surface: #FAF9F5;
+  --color-light-surface-dim: #DBDAD6;
+  --color-light-surface-bright: #FAF9F5;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F5F4F0;
+  --color-light-surface-container: #EFEEEA;
+  --color-light-surface-container-high: #E9E8E4;
+  --color-light-surface-container-highest: #E3E2DF;
+  --color-light-on-surface: #1B1C1A;
+  --color-light-surface-variant: #DBE4E2;
+  --color-light-on-surface-variant: #404847;
+  --color-light-outline: #707977;
+  --color-light-outline-variant: #BFC8C6;
+  --color-light-inverse-surface: #30312E;
+  --color-light-inverse-on-surface: #F2F1ED;
+  --color-light-inverse-primary: #9AD1CB;
+
+  --font-display: var(--font-outfit), sans-serif;
+  --font-headline: var(--font-outfit), sans-serif;
+  --font-title: var(--font-dm-sans), sans-serif;
+  --font-body: var(--font-dm-sans), sans-serif;
+  --font-label: var(--font-dm-sans), sans-serif;
+  --font-mono: var(--font-jetbrains-mono), monospace;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 12px;
+  --spacing-gutter-lg: 16px;
+  --spacing-gutter-xl: 24px;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #FAF9F5;
+    color: #1B1C1A;
+  }
+}
+/* Semantic color utilities used by the Regional Dashboard */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-destructive: var(--destructive);
+
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+/* Scoped dark theme: Regional Dashboard only */
+.regional-dashboard {
+  --background: #0b1120;
+  --foreground: #e2e8f0;
+
+  --card: #111c2e;
+  --card-foreground: #e2e8f0;
+
+  --popover: #111c2e;
+  --popover-foreground: #e2e8f0;
+
+  --primary: #38bdf8;
+  --primary-foreground: #082f49;
+
+  --secondary: #1e293b;
+  --secondary-foreground: #e2e8f0;
+
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+
+  --accent: #1e293b;
+  --accent-foreground: #e2e8f0;
+
+  --destructive: #ef4444;
+
+  --border: #334155;
+  --input: #334155;
+  --ring: #38bdf8;
+
+  background-color: var(--background);
+  color: var(--foreground);
+}
