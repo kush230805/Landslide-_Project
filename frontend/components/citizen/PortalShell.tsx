@@ -136,13 +136,14 @@ export default function PortalShell({ children }: { children: React.ReactNode })
             </Link>
 
             <Link
-              href="/profile"
+              href={localStorage.getItem("access_token") ? "/profile" : "/login"}
               aria-label={`${profile.name} Profile`}
               className="inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-light-surface-container-low border border-light-outline-variant hover:bg-light-surface-container transition-colors shrink-0"
-            >
+              >
               <span className="w-7 h-7 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center font-label text-[11px] font-semibold">
                 {profile.initials}
               </span>
+
               <span className="hidden sm:inline font-label text-[12px] font-semibold text-light-on-surface whitespace-nowrap">
                 {profile.shortName}
               </span>
